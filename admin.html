@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>لوحة الادمن - الطلبات والمنتجات</title>
+<style>
+body { font-family: Arial, sans-serif; background:#f5f5f5; margin:0; padding:20px; }
+h1,h2 { text-align:center; }
+.container { max-width:1100px; margin:auto; background:white; padding:25px; border-radius:12px; box-shadow:0px 0px 12px rgba(0,0,0,0.1); }
+.btn { padding:10px; margin:5px 0; border:none; border-radius:6px; cursor:pointer; }
+.btn.primary { background:#007bff; color:white; }
+.btn.primary:hover { background:#005fc5; }
+.btn.outline { background:white; border:1px solid #007bff; color:#007bff; }
+table { width:100%; border-collapse: collapse; margin-top:15px; }
+table, th, td { border:1px solid #bbb; }
+th, td { padding:10px; text-align:center; }
+tr:nth-child(even) { background:#f9f9f9; }
+input, textarea { width:100%; padding:8px; margin:5px 0; border-radius:6px; border:1px solid #ccc; }
+img { max-width:50px; height:auto; }
+.order-card { border:1px solid #ccc; padding:10px; margin-bottom:10px; border-radius:6px; }
+.order-card ul { padding-left: 20px; }
+.logout-btn { float:left; margin-bottom:10px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <button class="btn outline logout-btn" id="logoutBtn">تسجيل خروج</button>
+  <h1>📦 لوحة الادمن</h1>
+
+  <h2>🛒 الطلبات</h2>
+  <button class="btn primary" onclick="loadOrders()">🔄 تحديث الطلبات</button>
+  <div id="ordersList"></div>
+
+  <h2>➕ المنتجات</h2>
+  <input type="text" id="productName" placeholder="اسم المنتج">
+  <input type="text" id="productCategory" placeholder="فئة الصنف">
+  <input type="text" id="productManufacturer" placeholder="الشركة المنتجة">
+  <input type="text" id="productPrice" placeholder="السعر">
+  <input type="text" id="productImage" placeholder="رابط الصورة (اختياري)">
+  <button class="btn primary" onclick="addProduct()">إضافة / تعديل المنتج</button>
+
+  <h3>📦 كل المنتجات</h3>
+  <button class="btn primary" onclick="loadProducts()">🔄 تحديث المنتجات</button>
+  <table>
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>الصورة</th>
+        <th>الاسم</th>
+        <th>فئة الصنف</th>
+        <th>الشركة المنتجة</th>
+        <th>السعر</th>
+        <th>تحكم</th>
+      </tr>
+    </thead>
+    <tbody id="productsTable"></tbody>
+  </table>
+</div>
+
+<script>
+const SHEETY_PRODUCTS = "https://api.sheety.co/e5f42c6a1510007d10970f8672a067dd/اصناف الهدى/sheet2";
+const BIN_ORDERS = "6924378f43b1c97be9c1c4b5";
+const API_KEY = "$2a$10$pXBX5V2Zg9nthiQFof7c3.qO0LRrF/eQdINXM6lxOXZqQxjiXzfEi";
+
+let PRODUCTS_ADMIN = [];
+let ORDERS = [];
+
+// ---------------- ADMIN ACCESS CHECK ----------------
+const CURRENT_USER = localStorage.getItem("currentUser");
+if (CURRENT_USER !== "admin") {
+  alert("يجب تسجيل الدخول كأدمن للوصول إلى هذه الصفحة!");
+  window.location.href = "index.html";
+}
+
+// ---------------- LOGOUT ----------------
+document.getElementById("logoutBtn").addEventListener("click", () => {
+  localStorage.removeItem("currentUser");
+  window.location.href = "index.html";
+});
+
+// ---------------- ORDERS ----------------
+async function loadOrders() {
+  const container = document.getElementById("ordersList");
+  container.innerHTML = "جاري التحميل...";
+  try {
+    const res = await fetch(`https://api.jsonbin.io/v3/b/${BIN_ORDERS}/latest`, {
+      headers: {"X-Master-Key": API_KEY}
+    });
+    const data = await res.json();
+    ORDERS = data.record.orders || [];
+    if (!ORDERS.length) return container.innerHTML = "<p>لا توجد طلبات حتى الآن.</p>";
+
+    container.innerHTML = ORDERS.map((order,i) => 
+      `<div class="order-card">
+        <h4>طلب #${i+1}</h4>
+        <p><b>المستخدم:</b> ${order.username}</p>
+        <p><b>الوقت:</b> ${order.time}</p>
+        <p><b>الإجمالي:</b> ${order.total.toFixed(2)} ج.م</p>
+        <ul>${order.items.map(it => `<li>${it.name} × ${it.qty} = ${(it.price*it.qty).toFixed(2)} ج.م</li>`).join('')}</ul>
+        <button class="btn primary" onclick="printOrder(${i})">🖨️ اطبع الطلب</button>
+        <button class="btn outline" onclick="deleteOrder(${i})">❌ حذف / رفض الطلب</button>
+      </div>`).join('');
+  } catch(err) { container.innerHTML = "<p>فشل التحميل.</p>"; console.error(err); }
+}
+
+// ---------------- PRINT ORDER ----------------
+function printOrder(index) {
+  const order = ORDERS[index];
+  if (!order) return alert("الطلب غير موجود!");
+  const invoiceHTML = `<html><head><title>فاتورة الطلب</title><style>
+  body{font-family:Arial; direction:rtl;}
+  table{width:100%; border-collapse:collapse; margin-top:10px;}
+  th, td{border:1px solid #333; padding:10px; text-align:center;}
+  th{background:#f2f2f2;}
+  tr:nth-child(even){background:#f9f9f9;}
+  </style></head>
+  <body>
+  <h2 style="text-align:center;">فاتورة الطلب</h2>
+  <p><b>العميل:</b> ${order.username}</p>
+  <p><b>التاريخ:</b> ${order.time}</p>
+  <table><thead><tr><th>المنتج</th><th>الكمية</th><th>سعر الوحدة</th><th>الإجمالي</th></tr></thead>
+  <tbody>${order.items.map(it => `<tr><td>${it.name}</td><td>${it.qty}</td><td>${it.price.toFixed(2)} ج.م</td><td>${(it.price*it.qty).toFixed(2)} ج.م</td></tr>`).join('')}</tbody></table>
+  <p style="text-align:right; font-weight:bold; margin-top:15px;">المجموع الكلي: ${order.total.toFixed(2)} ج.م</p>
+  <script>window.onload=function(){window.print(); window.onafterprint=function(){window.close();}}<\/script>
+  </body></html>`;
+  const w = window.open("", "_blank");
+  w.document.write(invoiceHTML);
+  w.document.close();
+}
+
+// ---------------- DELETE ORDER ----------------
+async function deleteOrder(index){
+  if(!ORDERS[index]) return alert("الطلب غير موجود!");
+  if(!confirm("هل أنت متأكد من حذف هذا الطلب؟")) return;
+
+  ORDERS.splice(index,1);
+
+  try{
+    const res = await fetch(`https://api.jsonbin.io/v3/b/${BIN_ORDERS}`,{
+      method:"PUT",
+      headers:{
+        "Content-Type":"application/json",
+        "X-Master-Key": API_KEY,
+        "X-Bin-Versioning": "false"
+      },
+      body: JSON.stringify({ orders: ORDERS })
+    });
+    if(!res.ok) throw new Error("فشل الحذف!");
+    alert("تم حذف الطلب بنجاح!");
+    loadOrders();
+  } catch(err){ console.error(err); alert("حدث خطأ أثناء حذف الطلب!"); }
+}
+
+// ---------------- PRODUCTS ----------------
+async function loadProducts(){
+  const tbody = document.getElementById("productsTable");
+  tbody.innerHTML = "<tr><td colspan='7'>جاري التحميل...</td></tr>";
+  try{
+    const res = await fetch(SHEETY_PRODUCTS);
+    const data = await res.json();
+    const sheetData = data["sheet2"] || [];
+    PRODUCTS_ADMIN = sheetData.map(item=>(({
+      id: item["رقم الصنف"],
+      name: item["إسم الصنف"],
+      category: item["فئه الصنف"] || "",
+      manufacturer: item["الشركه المنتجه"] || "",
+      price: parseFloat(item["سعر البيع"]),
+      image: item.image || ""
+    })));
+    renderProductsTable();
+  } catch(err){ tbody.innerHTML="<tr><td colspan='7'>فشل التحميل</td></tr>"; console.error(err); }
+}
+
+function renderProductsTable(){
+  const tbody = document.getElementById("productsTable");
+  tbody.innerHTML = PRODUCTS_ADMIN.map(p=>`
+<tr>
+<td>${p.id}</td>
+<td><img src="${p.image}"></td>
+<td><input value="${p.name}" onchange="editProduct(${p.id},'name',this.value)"></td>
+<td><input value="${p.category}" onchange="editProduct(${p.id},'category',this.value)"></td>
+<td><input value="${p.manufacturer}" onchange="editProduct(${p.id},'manufacturer',this.value)"></td>
+<td><input type="number" value="${p.price}" onchange="editProduct(${p.id},'price',this.value)"></td>
+<td><button class="btn outline" onclick="deleteProduct(${p.id})">حذف</button></td>
+</tr>
+`).join('');
+}
+
+function editProduct(id,field,value){
+  const prod = PRODUCTS_ADMIN.find(p=>p.id===id);
+  if(!prod) return;
+  if(field==="price") prod.price=parseFloat(value);
+  else prod[field]=value;
+  saveProducts();
+}
+
+function deleteProduct(id){
+  if(!confirm("هل أنت متأكد من حذف هذا المنتج؟")) return;
+  PRODUCTS_ADMIN = PRODUCTS_ADMIN.filter(p=>p.id!==id);
+  saveProducts();
+}
+
+async function addProduct(){
+  const name = document.getElementById("productName").value.trim();
+  const category = document.getElementById("productCategory").value.trim();
+  const manufacturer = document.getElementById("productManufacturer").value.trim();
+  const price = parseFloat(document.getElementById("productPrice").value.trim());
+  const image = document.getElementById("productImage").value.trim();
+  if(!name || !price) return alert("الاسم والسعر مطلوبان!");
+  const newId = Math.max(...PRODUCTS_ADMIN.map(p=>p.id),0)+1;
+  PRODUCTS_ADMIN.push({id:newId,name,category,manufacturer,price,image});
+  await saveProducts();
+  document.getElementById("productName").value="";
+  document.getElementById("productCategory").value="";
+  document.getElementById("productManufacturer").value="";
+  document.getElementById("productPrice").value="";
+  document.getElementById("productImage").value="";
+}
+
+async function saveProducts(){
+  try{
+    await fetch(SHEETY_PRODUCTS,{
+      method:"PUT",
+      headers:{ "Content-Type":"application/json" },
+      body: JSON.stringify({ sheet2: PRODUCTS_ADMIN.map(p=>(({
+        "رقم الصنف": p.id,
+        "إسم الصنف": p.name,
+        "فئه الصنف": p.category,
+        "الشركه المنتجه": p.manufacturer,
+        "سعر البيع": p.price,
+        image: p.image
+      })))})
+    });
+    renderProductsTable();
+  } catch(err){ console.error(err); alert("فشل الحفظ!"); }
+}
+
+// ---------------- INIT ----------------
+loadOrders();
+loadProducts();
+</script>
+</body>
+</html>
